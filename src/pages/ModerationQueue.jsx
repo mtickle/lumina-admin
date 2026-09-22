@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { Check, Archive, Edit3, X, ChevronLeft, ChevronRight, FileText, Code } from 'lucide-react';
+import { Check, Archive, Edit3, X, ChevronLeft, ChevronRight, FileText, Code, Image as ImageIcon } from 'lucide-react';
 import ReviewCard from '../components/ReviewCard';
 
 export default function ModerationQueue() {
@@ -18,7 +18,7 @@ export default function ModerationQueue() {
     const [editingCard, setEditingCard] = useState(null);
     const [editPayload, setEditPayload] = useState('');
     const [deepDiveText, setDeepDiveText] = useState('');
-    const [activeTab, setActiveTab] = useState('json'); // 'json' | 'deepdive'
+    const [activeTab, setActiveTab] = useState('json'); // 'json' | 'deepdive' | 'image'
 
     useEffect(() => {
         fetchQueue();
@@ -79,11 +79,10 @@ export default function ModerationQueue() {
                 .from('deep_dives')
                 .select('content_markdown')
                 .eq('card_id', card.id)
-                .maybeSingle(); // maybeSingle returns null instead of an error if no row exists
+                .maybeSingle();
 
             if (data && data.content_markdown) {
                 setDeepDiveText(data.content_markdown);
-                setActiveTab('deepdive'); // Switch to deep dive tab once loaded
             } else {
                 setDeepDiveText('');
             }
@@ -110,7 +109,6 @@ export default function ModerationQueue() {
 
             // 3. Handle the deep_dives table relation
             if (hasContent) {
-                // Upsert inserts a new row, or updates the existing one if card_id matches
                 const { error: ddError } = await supabase
                     .from('deep_dives')
                     .upsert({
@@ -120,7 +118,6 @@ export default function ModerationQueue() {
 
                 if (ddError) throw ddError;
             } else {
-                // If they cleared the text entirely, safely delete the relational row
                 await supabase
                     .from('deep_dives')
                     .delete()
@@ -137,6 +134,16 @@ export default function ModerationQueue() {
 
     const totalPages = Math.ceil(totalCount / pageSize);
     const cardTypes = ['ALL', 'PERSON', 'PLACE', 'VERSE', 'INSPIRATIONAL', 'EVENT'];
+
+    // Helper to safely extract the image URL for the preview tab
+    const getImageUrl = () => {
+        try {
+            const payload = JSON.parse(editPayload);
+            return editingCard?.image_url || payload?.image_url || payload?.image || null;
+        } catch {
+            return null;
+        }
+    };
 
     return (
         <div className="p-6 md:p-12 min-h-screen bg-zinc-950 text-white relative">
@@ -238,22 +245,30 @@ export default function ModerationQueue() {
                                 >
                                     <FileText size={16} /> Deep Dive
                                 </button>
+                                <button
+                                    onClick={() => setActiveTab('image')}
+                                    className={`flex items-center gap-2 pb-3 font-semibold text-sm border-b-2 transition-all ${activeTab === 'image' ? 'border-sky-500 text-sky-400' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}
+                                >
+                                    <ImageIcon size={16} /> Associated Image
+                                </button>
                             </div>
                         </div>
 
                         {/* Editor Panes */}
-                        <div className="p-6 flex-grow overflow-hidden flex flex-col">
-                            {activeTab === 'json' ? (
-                                <>
+                        <div className="p-6 flex-grow overflow-hidden flex flex-col bg-zinc-950/50">
+                            {activeTab === 'json' && (
+                                <div className="h-full flex flex-col">
                                     <label className="text-xs text-zinc-400 mb-3 uppercase tracking-wider font-semibold">Raw JSON (Excludes Deep Dive)</label>
                                     <textarea
                                         value={editPayload}
                                         onChange={(e) => setEditPayload(e.target.value)}
                                         className="w-full flex-grow bg-zinc-950 border border-zinc-800 rounded-lg p-6 font-mono text-base text-sky-300 focus:outline-none focus:border-sky-500 resize-none shadow-inner"
                                     />
-                                </>
-                            ) : (
-                                <>
+                                </div>
+                            )}
+
+                            {activeTab === 'deepdive' && (
+                                <div className="h-full flex flex-col">
                                     <label className="text-xs text-zinc-400 mb-3 uppercase tracking-wider font-semibold">Article Content (Plain Text / Markdown)</label>
                                     <textarea
                                         value={deepDiveText}
@@ -261,12 +276,37 @@ export default function ModerationQueue() {
                                         placeholder="Paste article content here. Newlines are safe."
                                         className="w-full flex-grow bg-zinc-950 border border-zinc-800 rounded-lg p-6 font-sans text-base text-zinc-300 focus:outline-none focus:border-sky-500 resize-none leading-relaxed shadow-inner whitespace-pre-wrap"
                                     />
-                                </>
+                                </div>
+                            )}
+
+                            {activeTab === 'image' && (
+                                <div className="h-full flex flex-col">
+                                    <label className="text-xs text-zinc-400 mb-3 uppercase tracking-wider font-semibold">Visual Assets</label>
+                                    <div className="flex-grow flex flex-col items-center justify-center border border-zinc-800 rounded-lg bg-zinc-950 p-6 shadow-inner overflow-hidden">
+                                        {getImageUrl() ? (
+                                            <div className="relative max-h-full flex flex-col items-center gap-4">
+                                                <img
+                                                    src={getImageUrl()}
+                                                    alt="Card visual"
+                                                    className="max-h-[50vh] w-auto rounded-lg object-contain shadow-2xl border border-zinc-800"
+                                                />
+                                                <div className="text-xs font-mono text-zinc-500 break-all max-w-2xl text-center px-4">
+                                                    {getImageUrl()}
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-col items-center gap-3 text-zinc-500">
+                                                <ImageIcon size={48} className="opacity-50" />
+                                                <p>No image URL found in this payload.</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
                             )}
                         </div>
 
                         {/* Actions */}
-                        <div className="p-6 border-t border-zinc-800 flex justify-end gap-4 bg-zinc-900/50 rounded-b-xl">
+                        <div className="p-6 border-t border-zinc-800 flex justify-end gap-4 bg-zinc-900/50 rounded-b-xl shrink-0">
                             <button
                                 onClick={() => setEditingCard(null)}
                                 className="px-6 py-3 rounded-lg font-bold text-zinc-300 hover:bg-zinc-800 transition-colors"
