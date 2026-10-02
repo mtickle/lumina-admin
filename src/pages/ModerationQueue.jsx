@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { Check, Archive, Edit3, X, ChevronLeft, ChevronRight, FileText, Code, Image as ImageIcon } from 'lucide-react';
+import { Check, Archive, Edit3, X, ChevronLeft, ChevronRight, FileText, Code, Image as ImageIcon, Search, Loader2 } from 'lucide-react';
 import ReviewCard from '../components/ReviewCard';
 
 export default function ModerationQueue() {
@@ -19,6 +19,9 @@ export default function ModerationQueue() {
     const [editPayload, setEditPayload] = useState('');
     const [deepDiveText, setDeepDiveText] = useState('');
     const [activeTab, setActiveTab] = useState('json'); // 'json' | 'deepdive' | 'image'
+    const [imageSearchTerm, setImageSearchTerm] = useState('');
+    const [isSearchingImage, setIsSearchingImage] = useState(false);
+    const [imageSearchResults, setImageSearchResults] = useState([]);
 
     useEffect(() => {
         fetchQueue();
@@ -68,6 +71,9 @@ export default function ModerationQueue() {
         // Open the modal immediately with base JSON so the UI feels snappy
         setEditingCard(card);
         setEditPayload(JSON.stringify(card.payload, null, 2));
+
+        setImageSearchTerm(card.metadata_anchor || card.payload?.title || '');
+        setImageSearchResults([]);
 
         // Temporarily show loading text in the deep dive tab
         setDeepDiveText('Fetching deep dive content...');
@@ -139,9 +145,67 @@ export default function ModerationQueue() {
     const getImageUrl = () => {
         try {
             const payload = JSON.parse(editPayload);
-            return editingCard?.image_url || payload?.image_url || payload?.image || null;
+
+            return payload?.bgUrl ||             // Your actual schema key
+                editingCard?.image_url ||
+                payload?.imageUrl ||
+                payload?.image_url ||
+                payload?.image ||
+                null;
         } catch {
             return null;
+        }
+    };
+    console.log(import.meta.env)
+    const searchPexels = async () => {
+        if (!imageSearchTerm.trim()) return;
+
+        setIsSearchingImage(true);
+        try {
+            // Safely grab the key from Vite env
+            const pexelsKey = import.meta.env.VITE_PEXELS_API_KEY || 'xHNnO2E74pK3wbhqTFkfalpf00BpIdGARswMZcFEBzWMP6iloSY7GRcc';
+
+            if (!pexelsKey) {
+                alert("Missing VITE_PEXELS_API_KEY in environment variables.");
+                return;
+            }
+
+            const res = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(imageSearchTerm)}&per_page=12&orientation=landscape`, {
+                headers: { Authorization: pexelsKey }
+            });
+
+            const data = await res.json();
+            if (data.photos) {
+                setImageSearchResults(data.photos);
+            }
+        } catch (error) {
+            console.error("Pexels search failed:", error);
+        } finally {
+            setIsSearchingImage(false);
+        }
+    };
+
+    const selectNewImage = (imageUrl) => {
+        try {
+            const payload = JSON.parse(editPayload);
+
+            // Smart update: Overwrite whichever key the payload actually uses
+            if (payload.bgUrl !== undefined) {
+                payload.bgUrl = imageUrl;
+            } else if (payload.imageUrl !== undefined) {
+                payload.imageUrl = imageUrl;
+            } else if (payload.image_url !== undefined) {
+                payload.image_url = imageUrl;
+            } else if (payload.image !== undefined) {
+                payload.image = imageUrl;
+            } else {
+                // Failsafe if no image key exists at all
+                payload.bgUrl = imageUrl;
+            }
+
+            setEditPayload(JSON.stringify(payload, null, 2));
+        } catch (e) {
+            alert("Invalid JSON in base metadata tab. Fix syntax before updating image.");
         }
     };
 
@@ -280,23 +344,64 @@ export default function ModerationQueue() {
                             )}
 
                             {activeTab === 'image' && (
-                                <div className="h-full flex flex-col">
-                                    <label className="text-xs text-zinc-400 mb-3 uppercase tracking-wider font-semibold">Visual Assets</label>
-                                    <div className="flex-grow flex flex-col items-center justify-center border border-zinc-800 rounded-lg bg-zinc-950 p-6 shadow-inner overflow-hidden">
+                                <div className="h-full flex flex-col gap-4 overflow-y-auto pr-2 custom-scrollbar">
+                                    <div className="flex gap-2 shrink-0">
+                                        <input
+                                            type="text"
+                                            value={imageSearchTerm}
+                                            onChange={(e) => setImageSearchTerm(e.target.value)}
+                                            onKeyDown={(e) => e.key === 'Enter' && searchPexels()}
+                                            placeholder="Search Pexels for a better image..."
+                                            className="flex-grow bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-300 focus:outline-none focus:border-sky-500 shadow-inner"
+                                        />
+                                        <button
+                                            onClick={searchPexels}
+                                            disabled={isSearchingImage}
+                                            className="px-6 bg-sky-600 hover:bg-sky-500 disabled:bg-zinc-800 text-white rounded-lg font-bold flex items-center gap-2 transition-colors"
+                                        >
+                                            {isSearchingImage ? <Loader2 size={20} className="animate-spin" /> : <Search size={20} />}
+                                            Search
+                                        </button>
+                                    </div>
+
+                                    {/* Search Results Grid */}
+                                    {imageSearchResults.length > 0 && (
+                                        <div className="shrink-0 p-4 bg-zinc-950 rounded-lg border border-zinc-800 shadow-inner">
+                                            <h4 className="text-xs text-zinc-500 mb-3 uppercase tracking-wider font-semibold">Select Replacement</h4>
+                                            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                                                {imageSearchResults.map(photo => (
+                                                    <button
+                                                        key={photo.id}
+                                                        onClick={() => selectNewImage(photo.src.large2x)}
+                                                        className="relative group aspect-video overflow-hidden rounded-md border-2 border-transparent hover:border-sky-500 transition-colors focus:outline-none"
+                                                    >
+                                                        <img src={photo.src.medium} alt={photo.alt} className="w-full h-full object-cover" />
+                                                        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                                            <span className="text-white text-xs font-bold bg-sky-600 px-2 py-1 rounded">Use Image</span>
+                                                        </div>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Current Active Image Display */}
+                                    <div className="flex-grow flex flex-col items-center justify-center border border-zinc-800 rounded-lg bg-zinc-950 p-6 shadow-inner overflow-hidden min-h-[300px]">
+                                        <h4 className="text-xs text-zinc-500 mb-4 uppercase tracking-wider font-semibold self-start">Current Active Payload Image</h4>
                                         {getImageUrl() ? (
                                             <div className="relative max-h-full flex flex-col items-center gap-4">
                                                 <img
                                                     src={getImageUrl()}
                                                     alt="Card visual"
-                                                    className="max-h-[50vh] w-auto rounded-lg object-contain shadow-2xl border border-zinc-800"
+                                                    className="max-h-[40vh] w-auto rounded-lg object-contain shadow-2xl border border-zinc-800"
                                                 />
                                                 <div className="text-xs font-mono text-zinc-500 break-all max-w-2xl text-center px-4">
                                                     {getImageUrl()}
                                                 </div>
                                             </div>
                                         ) : (
-                                            <div className="flex flex-col items-center gap-3 text-zinc-500">
-                                                <ImageIcon size={48} className="opacity-50" />
+                                            <div className="flex flex-col items-center gap-3 text-zinc-600">
+                                                <ImageIcon size={48} className="opacity-30" />
                                                 <p>No image URL found in this payload.</p>
                                             </div>
                                         )}
